@@ -1,0 +1,22 @@
+# Dependencies
+node_modules/
+.pnpm-store/
+
+# Production build output
+dist/
+build/
+
+# IDE & OS files
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.log
+
+# Android build cache outputs
+android/app/build/
+android/.gradle/
+android/build/
+android/app/build/
+android/.idea/
+android/local.properties
