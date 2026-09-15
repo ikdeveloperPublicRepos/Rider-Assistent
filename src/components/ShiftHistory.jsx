@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { History, Calendar, TrendingUp, MapPin, Fuel, Banknote, Clock, Award, Trash2 } from 'lucide-react';
-import { getShiftHistory } from '../services/storage';
+import { getShiftHistory, deleteShiftRecordByDate } from '../services/storage';
 import { formatPKR, formatKM, calculateFuelMetrics } from '../utils/formatters';
 
 export default function ShiftHistory({ settings }) {
@@ -10,19 +10,49 @@ export default function ShiftHistory({ settings }) {
     setHistory(getShiftHistory());
   }, []);
 
-  // Calculate 30-Day / Lifetime Totals
-  const totalShifts = history.length;
-  const totalGross = history.reduce((acc, curr) => acc + (curr.grossEarnings || 0), 0);
-  const totalDistance = history.reduce((acc, curr) => acc + (curr.distanceKm || 0), 0);
-  const totalRides = history.reduce((acc, curr) => acc + (curr.ridesCount || 0), 0);
+  const toFiniteNumber = (value) => {
+    const number = Number(value);
+    return Number.isFinite(number) ? number : 0;
+  };
 
-  const totalFuelMetrics = calculateFuelMetrics(totalDistance, settings.bikeMileage, settings.fuelPrice);
-  const totalNetProfit = totalGross - totalFuelMetrics.fuelCostPkr;
+  const getTripMetrics = (shift) => {
+    const trips = Array.isArray(shift.trips) ? shift.trips : [];
+    return {
+      distance: trips.length > 0
+        ? trips.reduce((sum, trip) => sum + toFiniteNumber(trip.km ?? trip.distanceKm), 0)
+        : toFiniteNumber(shift.loggedTripsDistance),
+      gross: trips.length > 0
+        ? trips.reduce((sum, trip) => sum + toFiniteNumber(trip.fare ?? trip.farePkr), 0)
+        : toFiniteNumber(shift.grossEarnings),
+      rides: trips.length > 0 ? trips.length : toFiniteNumber(shift.ridesCount),
+    };
+  };
+
+  const handleDelete = (dateStr) => {
+    const updated = deleteShiftRecordByDate(dateStr);
+    setHistory(updated);
+  };
+
+  // Calculate 30-Day / Lifetime Totals (Trip-centric) - only last 7 days
+  const now = new Date();
+  const sevenDaysAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
+  const recentShifts = history.filter((shift) => {
+    const shiftDate = new Date(shift.startTime);
+    const metrics = getTripMetrics(shift);
+    const gpsDistance = toFiniteNumber(shift.totalGpsDistance ?? shift.distanceKm);
+    return shiftDate >= sevenDaysAgo && (gpsDistance > 0 || metrics.distance > 0 || metrics.gross > 0 || metrics.rides > 0);
+  });
+
+  const totalShifts = recentShifts.length;
+  const totalGross = recentShifts.reduce((acc, curr) => acc + getTripMetrics(curr).gross, 0);
+  const totalTripsDistance = recentShifts.reduce((acc, curr) => acc + getTripMetrics(curr).distance, 0);
+  const totalFuelMetrics = calculateFuelMetrics(totalTripsDistance, settings.bikeMileage, settings.fuelPrice);
+  const totalTripsNetProfit = totalGross - totalFuelMetrics.fuelCostPkr;
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+    <div className="shift-history-page" style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
       {/* Header Info */}
-      <div className="glass-card">
+      <div className="glass-card shift-history-summary">
         <div className="card-header">
           <div className="card-title" style={{ width: '100%', justifyContent: 'center', textAlign: 'center', padding: '4px 0' }}>
             <History size={20} style={{ color: 'var(--accent-green)' }} />
@@ -31,53 +61,63 @@ export default function ShiftHistory({ settings }) {
         </div>
 
         {/* Lifetime / 30-Day Aggregated Metrics */}
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: '10px', marginTop: '10px' }}>
-          <div className="stat-box highlight" style={{ padding: '12px 10px' }}>
+        <div className="history-summary-grid" style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '10px', marginTop: '10px' }}>
+          <div className="stat-box highlight" style={{ padding: '11px 9px' }}>
             <div className="stat-label">
               <TrendingUp size={14} style={{ color: 'var(--accent-green)' }} />
-              <span>Net Profit ({totalShifts} Shifts)</span>
+              <span>Total Trips Distance</span>
             </div>
-            <div className="stat-value" style={{ color: 'var(--accent-green)', fontSize: '1.15rem' }}>
-              {formatPKR(totalNetProfit)}
+            <div className="stat-value" style={{ color: 'var(--accent-cyan)', fontSize: '1.15rem' }}>
+              {formatKM(totalTripsDistance)}
             </div>
-            <div className="stat-sub">{totalRides} Total Rides Logged</div>
           </div>
 
-          <div className="stat-box" style={{ padding: '12px 10px' }}>
+          <div className="stat-box" style={{ padding: '11px 9px', borderColor: 'rgba(245, 158, 11, 0.3)' }}>
             <div className="stat-label">
               <Fuel size={14} style={{ color: 'var(--accent-amber)' }} />
-              <span>Total Fuel Spent</span>
+              <span>Total Trips Fuel Cost</span>
             </div>
             <div className="stat-value" style={{ color: 'var(--accent-amber)', fontSize: '1.15rem' }}>
               {formatPKR(totalFuelMetrics.fuelCostPkr)}
             </div>
-            <div className="stat-sub">{formatKM(totalDistance)} Driven</div>
+          </div>
+
+          <div className="stat-box" style={{ padding: '11px 9px', borderColor: 'rgba(16, 185, 129, 0.3)' }}>
+            <div className="stat-label">
+              <Award size={14} style={{ color: (totalTripsNetProfit >= 0 ? 'var(--accent-green)' : 'var(--accent-red)') }} />
+              <span>Total Trips Net Profit</span>
+            </div>
+            <div className="stat-value" style={{ color: (totalTripsNetProfit >= 0 ? 'var(--accent-green)' : 'var(--accent-red)'), fontSize: '1.15rem' }}>
+              {formatPKR(totalTripsNetProfit)}
+            </div>
           </div>
         </div>
       </div>
 
       {/* Daily Shift Log Cards List */}
       <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-        <div style={{ fontSize: '0.78rem', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
-          📅 Recorded Shift Receipts
+        <div className="history-section-label" style={{ fontSize: '0.78rem', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+          <Calendar size={14} />
+          <span>Recorded Shift Receipts</span>
         </div>
 
-        {history.length === 0 ? (
-          <div className="glass-card" style={{ textAlign: 'center', padding: '30px 16px', color: 'var(--text-muted)' }}>
-            <Calendar size={36} style={{ color: 'var(--text-dim)', marginBottom: '10px' }} />
+        {recentShifts.length === 0 ? (
+          <div className="glass-card history-empty-state" style={{ textAlign: 'center', padding: '26px 16px', color: 'var(--text-muted)' }}>
+            <Calendar size={34} style={{ color: 'var(--text-dim)', marginBottom: '8px' }} />
             <p style={{ fontSize: '0.88rem', margin: 0 }}>No shift history recorded yet.</p>
             <span style={{ fontSize: '0.75rem', color: 'var(--text-dim)' }}>Start and complete a shift to view receipt analytics here.</span>
           </div>
         ) : (
-          history.map((shift) => {
+          recentShifts.map((shift) => {
+            const metrics = getTripMetrics(shift);
             const shiftDate = new Date(shift.startTime).toLocaleDateString([], {
               weekday: 'short',
               month: 'short',
               day: 'numeric',
             });
             const shiftTime = new Date(shift.startTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-            const fuel = calculateFuelMetrics(shift.distanceKm, settings.bikeMileage, settings.fuelPrice);
-            const net = shift.grossEarnings - fuel.fuelCostPkr;
+            const fuel = calculateFuelMetrics(metrics.distance, settings.bikeMileage, settings.fuelPrice);
+            const net = metrics.gross - fuel.fuelCostPkr;
 
             return (
               <div
@@ -97,29 +137,21 @@ export default function ShiftHistory({ settings }) {
                     <strong style={{ fontSize: '0.88rem', color: 'var(--text-main)' }}>{shiftDate}</strong>
                     <span style={{ fontSize: '0.72rem', color: 'var(--text-dim)' }}>({shiftTime})</span>
                   </div>
-                  <span
-                    style={{
-                      fontSize: '0.82rem',
-                      fontWeight: 800,
-                      color: net >= 0 ? 'var(--accent-green)' : 'var(--accent-red)',
-                    }}
-                  >
-                    Net: {formatPKR(net)}
-                  </span>
+                  <Trash2 size={14} style={{ color: 'var(--text-muted)', cursor: 'pointer' }} onClick={() => handleDelete(new Date(shift.startTime).toISOString().slice(0, 10))} />
                 </div>
 
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '6px', background: 'rgba(255,255,255,0.03)', padding: '8px 10px', borderRadius: '8px' }}>
                   <div>
-                    <div style={{ fontSize: '0.68rem', color: 'var(--text-muted)' }}>Gross Fares</div>
-                    <div style={{ fontSize: '0.82rem', fontWeight: 700, color: '#fff' }}>{formatPKR(shift.grossEarnings)}</div>
+                    <div style={{ fontSize: '0.68rem', color: 'var(--text-muted)' }}>Trips Distance</div>
+                    <div style={{ fontSize: '0.82rem', fontWeight: 700, color: 'var(--accent-cyan)' }}>{formatKM(metrics.distance)}</div>
                   </div>
                   <div>
-                    <div style={{ fontSize: '0.68rem', color: 'var(--text-muted)' }}>Distance</div>
-                    <div style={{ fontSize: '0.82rem', fontWeight: 700, color: 'var(--accent-cyan)' }}>{formatKM(shift.distanceKm)}</div>
-                  </div>
-                  <div>
-                    <div style={{ fontSize: '0.68rem', color: 'var(--text-muted)' }}>Fuel Cost</div>
+                    <div style={{ fontSize: '0.68rem', color: 'var(--text-muted)' }}>Trips Fuel Cost</div>
                     <div style={{ fontSize: '0.82rem', fontWeight: 700, color: 'var(--accent-amber)' }}>{formatPKR(fuel.fuelCostPkr)}</div>
+                  </div>
+                  <div>
+                    <div style={{ fontSize: '0.68rem', color: 'var(--text-muted)' }}>Trips Net Profit</div>
+                    <div style={{ fontSize: '0.82rem', fontWeight: 700, color: net >= 0 ? 'var(--accent-green)' : 'var(--accent-red)' }}>{formatPKR(net)}</div>
                   </div>
                 </div>
               </div>

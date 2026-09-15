@@ -134,16 +134,82 @@ export const getShiftHistory = () => {
   }
 };
 
-export const addCompletedShift = (shift) => {
+const toFiniteNumber = (value) => {
+  const number = Number(value);
+  return Number.isFinite(number) ? number : 0;
+};
+
+const getShiftDate = (shift) => new Date(shift.startTime).toISOString().slice(0, 10);
+
+export const saveShiftRecord = (shift) => {
   try {
     const history = getShiftHistory();
-    history.unshift(shift);
+    // Determine shift's calendar date (YYYY-MM-DD)
+    const shiftDate = getShiftDate(shift);
+    // Find existing entry for the same date
+    const existingIndex = history.findIndex((s) => {
+      const d = getShiftDate(s);
+      return d === shiftDate;
+    });
+
+    if (existingIndex !== -1) {
+      // Merge into existing record
+      const existing = history[existingIndex];
+      // Aggregate GPS distance (optional)
+      const totalGps = toFiniteNumber(existing.totalGpsDistance ?? existing.distanceKm) + toFiniteNumber(shift.totalGpsDistance ?? shift.distanceKm);
+      // Aggregate logged trips distance
+      const existingTrips = existing.trips || [];
+      const newTrips = shift.trips || [];
+      const existingTripDistance = existingTrips.length > 0
+        ? existingTrips.reduce((sum, trip) => sum + toFiniteNumber(trip.km ?? trip.distanceKm), 0)
+        : toFiniteNumber(existing.loggedTripsDistance);
+      const newTripDistance = newTrips.length > 0
+        ? newTrips.reduce((sum, trip) => sum + toFiniteNumber(trip.km ?? trip.distanceKm), 0)
+        : toFiniteNumber(shift.loggedTripsDistance);
+      const loggedTrips = existingTripDistance + newTripDistance;
+      // Merge trips arrays
+      const mergedTrips = existingTrips.concat(newTrips);
+      // Aggregate gross earnings and ride count
+      const existingGross = existingTrips.length > 0
+        ? existingTrips.reduce((sum, trip) => sum + toFiniteNumber(trip.fare ?? trip.farePkr), 0)
+        : toFiniteNumber(existing.grossEarnings);
+      const newGross = newTrips.length > 0
+        ? newTrips.reduce((sum, trip) => sum + toFiniteNumber(trip.fare ?? trip.farePkr), 0)
+        : toFiniteNumber(shift.grossEarnings);
+      const gross = existingGross + newGross;
+      const rides = mergedTrips.length || toFiniteNumber(existing.ridesCount) + toFiniteNumber(shift.ridesCount);
+      // Preserve earliest startTime and latest endTime
+      const startTime = new Date(existing.startTime) < new Date(shift.startTime) ? existing.startTime : shift.startTime;
+      const endTime = new Date(existing.endTime ?? 0) > new Date(shift.endTime ?? 0) ? existing.endTime : shift.endTime;
+
+      const merged = {
+        ...existing,
+        startTime,
+        endTime,
+        totalGpsDistance: totalGps,
+        loggedTripsDistance: loggedTrips,
+        trips: mergedTrips,
+        distanceKm: totalGps, // keep for compatibility
+        grossEarnings: gross,
+        ridesCount: rides,
+        status: 'completed',
+      };
+      // Replace the existing entry
+      history[existingIndex] = merged;
+    } else {
+      // No entry for today, simply add new shift
+      history.unshift(shift);
+    }
     localStorage.setItem(STORAGE_KEYS.SHIFT_HISTORY, JSON.stringify(history));
     saveToIndexedDB(STORAGE_KEYS.SHIFT_HISTORY, history);
+    return history;
   } catch (e) {
-    console.error('Error adding shift history:', e);
+    console.error('Error saving shift history:', e);
+    return null;
   }
 };
+
+export const addCompletedShift = saveShiftRecord;
 
 export const getLoggedRides = () => {
   try {
@@ -190,4 +256,21 @@ export const saveChatLogs = (messages) => {
 
 export const clearAllData = () => {
   Object.values(STORAGE_KEYS).forEach((key) => localStorage.removeItem(key));
+};
+
+// Delete a shift record for a specific calendar date (YYYY-MM-DD)
+export const deleteShiftRecordByDate = (dateStr) => {
+  try {
+    const history = getShiftHistory();
+    const filtered = history.filter((shift) => {
+      const shiftDate = new Date(shift.startTime).toISOString().slice(0, 10);
+      return shiftDate !== dateStr;
+    });
+    localStorage.setItem(STORAGE_KEYS.SHIFT_HISTORY, JSON.stringify(filtered));
+    saveToIndexedDB(STORAGE_KEYS.SHIFT_HISTORY, filtered);
+    return filtered;
+  } catch (e) {
+    console.error('Error deleting shift record:', e);
+    return [];
+  }
 };

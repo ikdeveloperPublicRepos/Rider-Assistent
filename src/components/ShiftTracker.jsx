@@ -1,6 +1,19 @@
 import React, { useState, useEffect } from 'react';
-import { Play, Square, MapPin, Gauge, Fuel, Banknote, TrendingUp, Radio, PlusCircle, CheckCircle2, ShieldCheck } from 'lucide-react';
-import { formatPKR, formatKM, formatDuration, calculateFuelMetrics } from '../utils/formatters';
+import {
+  Play,
+  Square,
+  MapPin,
+  Navigation,
+  Fuel,
+  Banknote,
+  Zap,
+  Radio,
+  PlusCircle,
+  CheckCircle2,
+  Gauge,
+  Route,
+} from 'lucide-react';
+import { formatPKR, formatKM, formatDuration } from '../utils/formatters';
 
 export default function ShiftTracker({
   activeShift,
@@ -36,18 +49,37 @@ export default function ShiftTracker({
     };
   }, [activeShift]);
 
-  const distanceCovered = activeShift ? activeShift.distanceKm : 0;
-  const grossEarnings = activeShift ? activeShift.grossEarnings : 0;
-  const ridesCount = activeShift ? activeShift.ridesCount : 0;
+  // 1. Distance Tracking Separation
+  // Card 1: Total GPS Distance (Live background GPS location updates only)
+  const totalGpsDistance = activeShift
+    ? Number(activeShift.totalGpsDistance ?? activeShift.distanceKm ?? 0)
+    : 0;
 
-  const fuelMetrics = calculateFuelMetrics(
-    distanceCovered,
-    settings.bikeMileage,
-    settings.fuelPrice
-  );
+  // Card 2: Trips Distance (Sum of manually logged trip kilometers)
+  const trips = activeShift?.trips || [];
+  const loggedTripsDistance = trips.length > 0
+    ? trips.reduce((sum, t) => sum + (Number(t.km) || 0), 0)
+    : Number(activeShift?.loggedTripsDistance || 0);
 
-  const netProfit = grossEarnings - fuelMetrics.fuelCostPkr;
-  const avgEarningsPerKm = distanceCovered > 0 ? (grossEarnings / distanceCovered).toFixed(1) : 0;
+  // Card 4: Gross Fare (Sum of all manually logged ride fares)
+  const grossFare = trips.length > 0
+    ? trips.reduce((sum, t) => sum + (Number(t.fare) || Number(t.farePkr) || 0), 0)
+    : Number(activeShift?.grossEarnings || 0);
+
+  const ridesCount = trips.length > 0 ? trips.length : Number(activeShift?.ridesCount || 0);
+
+  // Derived Fuel & Net Profit Calculations with Edge-Case Guarding
+  const bikeMileage = Number(settings.bikeMileage) > 0 ? Number(settings.bikeMileage) : 45;
+  const fuelPrice = Number(settings.fuelPrice) >= 0 ? Number(settings.fuelPrice) : 275;
+
+  // Card 3: Total Fuel Expenses = (Total GPS Distance / Bike Mileage) * Fuel Price
+  const totalFuelCost = (totalGpsDistance / bikeMileage) * fuelPrice;
+
+  // Trips Fuel Expense = (Trips Distance / Bike Mileage) * Fuel Price
+  const tripsFuelCost = (loggedTripsDistance / bikeMileage) * fuelPrice;
+
+  // Card 6: Trips Net Profit = Gross Fare - Trips Fuel Expense
+  const tripsNetProfit = grossFare - tripsFuelCost;
 
   const handleQuickLogSubmit = (e) => {
     e.preventDefault();
@@ -117,50 +149,98 @@ export default function ShiftTracker({
         </div>
       </div>
 
-      {/* Realtime Metrics Grid */}
-      <div className="stats-grid">
-        <div className="stat-box highlight" style={{ padding: '16px 14px' }}>
+      {/* 6-Card Structured Summary Grid */}
+      <div
+        className="stats-grid"
+        style={{
+          display: 'grid',
+          gridTemplateColumns: 'repeat(auto-fit, minmax(145px, 1fr))',
+          gap: '12px',
+        }}
+      >
+        {/* Card 1: Total GPS Distance */}
+        <div className="stat-box" style={{ padding: '14px 12px', borderColor: 'rgba(34, 211, 238, 0.45)', background: 'linear-gradient(135deg, rgba(34, 211, 238, 0.09), rgba(15, 23, 42, 0.7))' }}>
           <div className="stat-label">
-            <MapPin size={14} style={{ color: 'var(--accent-green)' }} />
-            <span>Total Distance</span>
+            <MapPin size={14} style={{ color: 'var(--accent-cyan)' }} />
+            <span>Total GPS Distance</span>
           </div>
-          <div className="stat-value">{formatKM(distanceCovered)}</div>
-          <div className="stat-sub">FusedLocationProvider</div>
+          <div className="stat-value" style={{ color: 'var(--accent-cyan)' }}>
+            {formatKM(totalGpsDistance)}
+          </div>
+          <div className="stat-sub" style={{ color: 'var(--text-muted)' }}>Background Location</div>
         </div>
 
-        <div className="stat-box" style={{ padding: '16px 14px' }}>
+        {/* Card 2: Trips Distance */}
+        <div className="stat-box" style={{ padding: '14px 12px', borderColor: 'rgba(59, 130, 246, 0.45)', background: 'linear-gradient(135deg, rgba(59, 130, 246, 0.08), rgba(15, 23, 42, 0.7))' }}>
+          <div className="stat-label">
+            <Route size={14} style={{ color: '#60a5fa' }} />
+            <span>Trips Distance</span>
+          </div>
+          <div className="stat-value" style={{ color: '#60a5fa' }}>
+            {formatKM(loggedTripsDistance)}
+          </div>
+          <div className="stat-sub" style={{ color: 'var(--text-muted)' }}>Manual Trip Logs</div>
+        </div>
+
+        {/* Card 3: Total Fuel Expenses */}
+        <div className="stat-box" style={{ padding: '14px 12px', borderColor: 'rgba(245, 158, 11, 0.45)', background: 'linear-gradient(135deg, rgba(245, 158, 11, 0.09), rgba(15, 23, 42, 0.7))' }}>
           <div className="stat-label">
             <Fuel size={14} style={{ color: 'var(--accent-amber)' }} />
-            <span>Fuel Expense</span>
+            <span>Total Fuel Expenses</span>
           </div>
           <div className="stat-value" style={{ color: 'var(--accent-amber)' }}>
-            {formatPKR(fuelMetrics.fuelCostPkr)}
+            {formatPKR(totalFuelCost)}
           </div>
-          <div className="stat-sub">
-            {fuelMetrics.fuelConsumedLiters}L @ {settings.bikeMileage} KM/L
-          </div>
+          <div className="stat-sub" style={{ color: 'var(--text-muted)' }}>Shift Total (Incl. Idle)</div>
         </div>
 
-        <div className="stat-box">
+{/* Card 5: Trips Fuel Expenses */}
+        <div
+          className="stat-box"
+          style={{
+            padding: '14px 12px',
+            borderColor: 'rgba(249, 115, 22, 0.45)',
+            background: 'linear-gradient(135deg, rgba(249, 115, 22, 0.08), rgba(15, 23, 42, 0.7))',
+          }}
+        >
           <div className="stat-label">
-            <Banknote size={14} style={{ color: 'var(--accent-cyan)' }} />
-            <span>Gross Fares ({ridesCount})</span>
+            <Fuel size={14} style={{ color: '#fb923c' }} />
+            <span>Trips Fuel Expenses</span>
           </div>
-          <div className="stat-value">{formatPKR(grossEarnings)}</div>
-          <div className="stat-sub">{ridesCount} Rides Logged</div>
+          <div className="stat-value" style={{ color: '#fb923c' }}>
+            {formatPKR(tripsFuelCost)}
+          </div>
+          <div className="stat-sub" style={{ color: 'var(--text-muted)' }}>Manual Trip Distance</div>
         </div>
-
-        <div className="stat-box highlight" style={{ background: netProfit >= 0 ? 'linear-gradient(135deg, rgba(16, 185, 129, 0.15), rgba(15, 23, 42, 0.7))' : 'rgba(239, 68, 68, 0.1)' }}>
+        {/* Card 4: Gross Fare */}
+        <div className="stat-box" style={{ padding: '14px 12px', borderColor: 'rgba(167, 139, 250, 0.4)', background: 'linear-gradient(135deg, rgba(139, 92, 246, 0.08), rgba(15, 23, 42, 0.7))' }}>
           <div className="stat-label">
-            <TrendingUp size={14} style={{ color: netProfit >= 0 ? 'var(--accent-green)' : 'var(--accent-red)' }} />
-            <span>Net Shift Profit</span>
+            <Banknote size={14} style={{ color: '#a78bfa' }} />
+            <span>Gross Fare</span>
           </div>
-          <div className="stat-value" style={{ color: netProfit >= 0 ? 'var(--accent-green)' : 'var(--accent-red)' }}>
-            {formatPKR(netProfit)}
+          <div className="stat-value">{formatPKR(grossFare)}</div>
+          <div className="stat-sub" style={{ color: 'var(--text-muted)' }}>{ridesCount} Rides Logged</div>
+        </div>
+  
+        {/* Card 6: Trips Net Profit */}
+        <div
+          className="stat-box"
+          style={{
+            padding: '14px 12px',
+            background: tripsNetProfit >= 0
+              ? 'linear-gradient(135deg, rgba(16, 185, 129, 0.13), rgba(15, 23, 42, 0.7))'
+              : 'rgba(239, 68, 68, 0.1)',
+            borderColor: tripsNetProfit >= 0 ? 'rgba(16, 185, 129, 0.45)' : 'rgba(239, 68, 68, 0.4)',
+          }}
+        >
+          <div className="stat-label">
+            <Zap size={14} style={{ color: tripsNetProfit >= 0 ? 'var(--accent-green)' : 'var(--accent-red)' }} />
+            <span>Trips Net Profit</span>
           </div>
-          <div className="stat-sub">
-            Avg {formatPKR(avgEarningsPerKm)} / KM
+          <div className="stat-value" style={{ color: tripsNetProfit >= 0 ? 'var(--accent-green)' : 'var(--accent-red)' }}>
+            {formatPKR(tripsNetProfit)}
           </div>
+          <div className="stat-sub" style={{ color: 'var(--text-muted)' }}>Active Miles Only</div>
         </div>
       </div>
 

@@ -1,6 +1,19 @@
 import React, { useState } from 'react';
-import { Settings as SettingsIcon, Fuel, Key, Smartphone, ShieldCheck, Save, Trash2, CheckCircle2 } from 'lucide-react';
+import { Settings as SettingsIcon, Fuel, Key, Save, Trash2, CheckCircle2, MapPin, LocateFixed } from 'lucide-react';
 import { clearAllData } from '../services/storage';
+import { getCurrentPosition } from '../services/demandEngineService';
+
+const ORIGINS_KEY = 'rider_origins';
+const emptyOrigins = () => Array.from({ length: 5 }, (_, index) => ({ id: `origin-${index}`, name: '', lat: '', lng: '' }));
+
+const loadOrigins = () => {
+  try {
+    const saved = JSON.parse(localStorage.getItem(ORIGINS_KEY) || 'null');
+    return Array.isArray(saved) ? [...saved, ...emptyOrigins()].slice(0, 5) : emptyOrigins();
+  } catch {
+    return emptyOrigins();
+  }
+};
 
 export default function Settings({ settings, onSaveSettings }) {
   const [bikeMileage, setBikeMileage] = useState(settings.bikeMileage || 45);
@@ -10,6 +23,28 @@ export default function Settings({ settings, onSaveSettings }) {
   const [autoStationary, setAutoStationary] = useState(settings.autoStationaryTrigger ?? true);
   const [miuiBypass, setMiuiBypass] = useState(settings.miuiOptimizationEnabled ?? true);
   const [savedSuccess, setSavedSuccess] = useState(false);
+  const [origins, setOrigins] = useState(loadOrigins);
+  const [originError, setOriginError] = useState('');
+
+  const updateOrigin = (index, field, value) => {
+    const updated = origins.map((origin, originIndex) => originIndex === index ? { ...origin, [field]: value } : origin);
+    setOrigins(updated);
+    localStorage.setItem(ORIGINS_KEY, JSON.stringify(updated));
+  };
+
+  const captureOriginLocation = async (index) => {
+    setOriginError('');
+    try {
+      const position = await getCurrentPosition();
+      const updated = origins.map((origin, originIndex) => originIndex === index
+        ? { ...origin, lat: position.coords.latitude.toFixed(6), lng: position.coords.longitude.toFixed(6) }
+        : origin);
+      setOrigins(updated);
+      localStorage.setItem(ORIGINS_KEY, JSON.stringify(updated));
+    } catch (error) {
+      setOriginError(error.message);
+    }
+  };
 
   const handleSubmit = (e) => {
     e.preventDefault();
@@ -65,6 +100,7 @@ export default function Settings({ settings, onSaveSettings }) {
             />
           </div>
 
+
           <div className="form-group">
             <label className="form-label" style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
               <Key size={14} style={{ color: 'var(--accent-purple)' }} />
@@ -115,21 +151,57 @@ export default function Settings({ settings, onSaveSettings }) {
             </label>
           </div>
 
-          <button type="submit" className="btn-primary">
-            <Save size={18} />
-            <span>Save Settings</span>
-          </button>
-
-          {savedSuccess && (
-            <div style={{ padding: '8px', borderRadius: '6px', background: 'rgba(16, 185, 129, 0.2)', color: '#34d399', fontSize: '0.8rem', textAlign: 'center', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px' }}>
-              <CheckCircle2 size={16} />
-              <span>Settings saved successfully!</span>
-            </div>
-          )}
         </form>
       </div>
 
-      
+      <div className="glass-card">
+        <div className="card-header">
+          <div className="card-title">
+            <MapPin size={20} style={{ color: 'var(--accent-cyan)' }} />
+            <span>Saved Origin Locations</span>
+          </div>
+        </div>
+        <p style={{ fontSize: '0.75rem', color: 'var(--text-muted)', margin: '0 0 12px' }}>
+          Save up to five bases for the return guide. Use the location button while you are at each base.
+        </p>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+          {origins.map((origin, index) => (
+            <div key={origin.id || index} style={{ display: 'grid', gridTemplateColumns: '1fr auto', gap: '8px', alignItems: 'center' }}>
+              <input
+                className="input-field"
+                value={origin.name || ''}
+                onChange={(event) => updateOrigin(index, 'name', event.target.value)}
+                placeholder={`Origin ${index + 1} name`}
+                aria-label={`Origin ${index + 1} name`}
+              />
+              <button type="button" className="btn-secondary" onClick={() => captureOriginLocation(index)} title="Use current location" aria-label={`Capture location for origin ${index + 1}`}>
+                <LocateFixed size={16} />
+              </button>
+              <span style={{ gridColumn: '1 / -1', fontSize: '0.68rem', color: 'var(--text-dim)' }}>
+                {origin.lat && origin.lng ? `${origin.lat}, ${origin.lng}` : 'Location not captured'}
+              </span>
+            </div>
+          ))}
+        </div>
+        {originError && <div style={{ color: 'var(--accent-red)', fontSize: '0.75rem', marginTop: '10px' }}>{originError}</div>}
+
+          
+
+      </div>
+
+      <div className="settings-save-zone">
+            <button type="submit" className="btn-primary settings-save-button">
+              <Save size={18} />
+              <span>Save Settings</span>
+            </button>
+
+            {savedSuccess && (
+              <div style={{ padding: '8px', borderRadius: '6px', background: 'rgba(16, 185, 129, 0.2)', color: '#34d399', fontSize: '0.8rem', textAlign: 'center', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px' }}>
+                <CheckCircle2 size={16} />
+                <span>Settings saved successfully!</span>
+              </div>
+            )}
+          </div>
 
       {/* Clear Data */}
       <div style={{ textAlign: 'center', marginTop: '10px' }}>

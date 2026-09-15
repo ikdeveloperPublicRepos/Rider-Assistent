@@ -91,6 +91,7 @@ export const startGpsTracker = ({ onLocationUpdate, onStationaryDetected, isSimu
   const handleLocation = ({ latitude, longitude, speed = 0, timestamp = Date.now() }) => {
     let addedKm = 0;
     const speedKmh = Math.max(0, Math.round(speed * 3.6));
+    const isStationary = speedKmh < 1;
 
     if (prevCoords) {
       const dist = calculateHaversineDistanceKm(
@@ -100,15 +101,14 @@ export const startGpsTracker = ({ onLocationUpdate, onStationaryDetected, isSimu
         longitude
       );
 
-      // The native watcher reports every 10 meters; only ignore smaller GPS jitter.
-      if (dist > 0.005) {
+      // Stationary GPS fixes drift; never add that noise to shift distance.
+      if (!isStationary && dist > 0.005) {
         addedKm = dist;
         stationarySince = null;
       }
     }
 
     prevCoords = { latitude, longitude };
-    const isStationary = speedKmh < 1;
 
     if (isStationary) {
       stationarySince ??= timestamp;

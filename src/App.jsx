@@ -28,7 +28,6 @@ export default function App() {
   const [activeShift, setActiveShiftState] = useState(getActiveShift());
   const [completedShiftSummary, setCompletedShiftSummary] = useState(null);
   const [simulatedSpeed, setSimulatedSpeed] = useState(0);
-  const [isStationaryAlert, setIsStationaryAlert] = useState(false);
 
   const [isSimulationMode, setIsSimulationMode] = useState(false);
 
@@ -50,7 +49,10 @@ export default function App() {
     const newShift = {
       id: `shift-${Date.now()}`,
       startTime: new Date().toISOString(),
-      distanceKm: 0,
+      totalGpsDistance: 0,
+      loggedTripsDistance: 0,
+      trips: [],
+      distanceKm: 0, // Fallback alias for background location
       grossEarnings: 0,
       ridesCount: 0,
       status: 'active',
@@ -61,8 +63,12 @@ export default function App() {
   };
 
   // End Shift Handler
-  const handleEndShift = () => {
+  const handleEndShift = async () => {
     if (!activeShift) return;
+
+    // Stop location updates before taking the final snapshot. This prevents a
+    // late GPS callback from racing with receipt persistence.
+    await stopGpsTracker();
 
     const endedShift = {
       ...activeShift,
@@ -70,33 +76,55 @@ export default function App() {
       status: 'completed',
     };
 
-    addCompletedShift(endedShift);
     setCompletedShiftSummary(endedShift);
-    setActiveShiftState(null);
-    saveActiveShift(null);
-    stopGpsTracker();
   };
 
-  // Log Ride Handler (called from ShiftTracker or Floating Overlay)
+  const handleSaveCompletedShift = () => {
+    if (!completedShiftSummary) return;
+
+    // Persist the exact receipt snapshot before clearing the active shift.
+    const savedHistory = addCompletedShift(completedShiftSummary);
+    if (!savedHistory) return;
+    setActiveShiftState(null);
+    saveActiveShift(null);
+    setCompletedShiftSummary(null);
+  };
+
+  // Log Ride Handler (called from ShiftTracker)
   const handleLogRide = ({ farePkr, distanceKm }) => {
+    const fareNum = Number(farePkr) || 0;
+    const kmNum = Number(distanceKm) || 0;
+    const newTrip = {
+      id: `ride-${Date.now()}`,
+      fare: fareNum,
+      km: kmNum,
+      timestamp: new Date().toISOString(),
+    };
+
     if (!activeShift) {
       // Auto-start shift if logging a ride while shift off
       const autoShift = {
         id: `shift-${Date.now()}`,
         startTime: new Date().toISOString(),
-        distanceKm: Number(distanceKm),
-        grossEarnings: Number(farePkr),
+        totalGpsDistance: 0,
+        loggedTripsDistance: kmNum,
+        trips: [newTrip],
+        distanceKm: 0,
+        grossEarnings: fareNum,
         ridesCount: 1,
         status: 'active',
       };
       setActiveShiftState(autoShift);
       saveActiveShift(autoShift);
     } else {
+      const existingTrips = activeShift.trips || [];
+      const updatedTrips = [...existingTrips, newTrip];
       const updatedShift = {
         ...activeShift,
-        distanceKm: activeShift.distanceKm + Number(distanceKm),
-        grossEarnings: activeShift.grossEarnings + Number(farePkr),
-        ridesCount: activeShift.ridesCount + 1,
+        loggedTripsDistance: (activeShift.loggedTripsDistance || 0) + kmNum,
+        trips: updatedTrips,
+        grossEarnings: (activeShift.grossEarnings || 0) + fareNum,
+        ridesCount: (activeShift.ridesCount || 0) + 1,
       };
 
       setActiveShiftState(updatedShift);
@@ -105,8 +133,8 @@ export default function App() {
 
     addLoggedRide({
       id: `ride-${Date.now()}`,
-      farePkr: Number(farePkr),
-      distanceKm: Number(distanceKm),
+      farePkr: fareNum,
+      distanceKm: kmNum,
       timestamp: new Date().toISOString(),
     });
   };
@@ -131,9 +159,11 @@ export default function App() {
 
             setActiveShiftState((prev) => {
               if (!prev) return null;
+              const newGpsDist = (prev.totalGpsDistance ?? prev.distanceKm ?? 0) + chunkToCommit;
               const nextShift = {
                 ...prev,
-                distanceKm: prev.distanceKm + chunkToCommit,
+                totalGpsDistance: newGpsDist,
+                distanceKm: newGpsDist,
               };
               saveActiveShift(nextShift);
               return nextShift;
@@ -142,9 +172,7 @@ export default function App() {
         }
       },
       onStationaryDetected: () => {
-        if (settings.autoStationaryTrigger) {
-          setIsStationaryAlert(true);
-        }
+        // GPS service keeps stationary detection available for future UI actions.
       },
       isSimulationMode,
     });
@@ -166,7 +194,7 @@ export default function App() {
       />
 
       {/* Main Tab Content */}
-      <main className="main-content" style={{ width: '100%', minWidth: 0, overflowX: 'hidden', boxSizing: 'border-box' }}>
+      <main className={`main-content main-content-${activeTab}`} style={{ width: '100%', minWidth: 0, overflowX: 'hidden', boxSizing: 'border-box' }}>
         {activeTab === 'shift' && (
           <ShiftTracker
             activeShift={activeShift}
@@ -206,45 +234,13 @@ export default function App() {
         activeShift={activeShift}
       />
 
-      {/* Global Pinned Overlay Button (System Alert Window Simulation) */}
-      {activeShift && activeTab !== 'overlay' && (
-        <div
-          style={{
-            position: 'fixed',
-            bottom: '80px',
-            right: '20px',
-            zIndex: 9999,
-          }}
-        >
-          <button
-            onClick={() => setActiveTab('overlay')}
-            style={{
-              width: '56px',
-              height: '56px',
-              borderRadius: '50%',
-              background: 'linear-gradient(135deg, #10b981, #059669)',
-              color: '#fff',
-              border: '3px solid #ffffff',
-              boxShadow: '0 0 25px rgba(16, 185, 129, 0.7)',
-              cursor: 'pointer',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              transition: 'transform 0.2s ease',
-            }}
-            title="Pinned Rider Assistant Overlay (Tap to open Quick Logger & Demand Spots)"
-          >
-            <span style={{ fontSize: '1.4rem' }}>🔥</span>
-          </button>
-        </div>
-      )}
-
       {/* Shift Completion Receipt Modal */}
       {completedShiftSummary && (
         <ShiftSummaryModal
           shift={completedShiftSummary}
           settings={settings}
           onClose={() => setCompletedShiftSummary(null)}
+          onSave={handleSaveCompletedShift}
         />
       )}
     </div>
