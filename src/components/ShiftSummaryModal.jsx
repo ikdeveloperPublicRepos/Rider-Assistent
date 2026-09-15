@@ -29,7 +29,8 @@ export default function ShiftSummaryModal({ shift, settings, onClose, onSave }) 
   const tripsFuelCost = (loggedTripsDistance / bikeMileage) * fuelPrice;
 
   const shiftNetProfit = grossEarnings - totalFuelCost;
-  const tripsNetProfit = grossEarnings - tripsFuelCost;
+  const platformTax = grossEarnings * 0.10;
+  const tripsNetProfit = grossEarnings - tripsFuelCost - platformTax;
 
   return (
     <div className="modal-overlay" onClick={onClose}>
@@ -85,7 +86,7 @@ export default function ShiftSummaryModal({ shift, settings, onClose, onSave }) 
             <div style={{ fontFamily: 'var(--font-display)', fontSize: '1.35rem', fontWeight: 800, color: tripsNetProfit >= 0 ? 'var(--accent-amber)' : 'var(--accent-red)', margin: '2px 0' }}>
               {formatPKR(tripsNetProfit)}
             </div>
-            <div style={{ fontSize: '0.65rem', color: 'var(--text-muted)' }}>Active Miles Only</div>
+            <div style={{ fontSize: '0.65rem', color: 'var(--text-muted)' }}>Tax Deducted</div>
           </div>
         </div>
 
@@ -126,6 +127,11 @@ export default function ShiftSummaryModal({ shift, settings, onClose, onSave }) 
           <div style={{ display: 'flex', justifyContent: 'space-between', padding: '8px 10px', background: 'rgba(15, 23, 42, 0.6)', borderRadius: '8px', fontSize: '0.75rem', color: 'var(--text-dim)' }}>
             <span>Rate: PKR {settings.fuelPrice}/L @ {settings.bikeMileage} KM/L</span>
             <span>Trips Fuel Cost: {formatPKR(tripsFuelCost)}</span>
+          </div>
+
+          <div style={{ display: 'flex', justifyContent: 'space-between', padding: '8px 10px', background: 'rgba(15, 23, 42, 0.6)', borderRadius: '8px', fontSize: '0.82rem' }}>
+            <span style={{ color: 'var(--text-muted)' }}>Platform Tax (10%)</span>
+            <strong style={{ color: 'var(--accent-red)' }}>- {formatPKR(platformTax)}</strong>
           </div>
         </div>
 

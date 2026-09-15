@@ -1,10 +1,11 @@
 import React, { useState, useEffect } from 'react';
-import { History, Calendar, TrendingUp, MapPin, Fuel, Banknote, Clock, Award, Trash2 } from 'lucide-react';
+import { History, Calendar, TrendingUp, MapPin, Fuel, Banknote, Award, Trash2, X, Receipt } from 'lucide-react';
 import { getShiftHistory, deleteShiftRecordByDate } from '../services/storage';
 import { formatPKR, formatKM, calculateFuelMetrics } from '../utils/formatters';
 
 export default function ShiftHistory({ settings }) {
   const [history, setHistory] = useState([]);
+  const [selectedShift, setSelectedShift] = useState(null);
 
   useEffect(() => {
     setHistory(getShiftHistory());
@@ -47,7 +48,8 @@ export default function ShiftHistory({ settings }) {
   const totalGross = recentShifts.reduce((acc, curr) => acc + getTripMetrics(curr).gross, 0);
   const totalTripsDistance = recentShifts.reduce((acc, curr) => acc + getTripMetrics(curr).distance, 0);
   const totalFuelMetrics = calculateFuelMetrics(totalTripsDistance, settings.bikeMileage, settings.fuelPrice);
-  const totalTripsNetProfit = totalGross - totalFuelMetrics.fuelCostPkr;
+  const totalPlatformTax = totalGross * 0.10;
+  const totalTripsNetProfit = totalGross - totalFuelMetrics.fuelCostPkr - totalPlatformTax;
 
   return (
     <div className="shift-history-page" style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
@@ -117,12 +119,22 @@ export default function ShiftHistory({ settings }) {
             });
             const shiftTime = new Date(shift.startTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
             const fuel = calculateFuelMetrics(metrics.distance, settings.bikeMileage, settings.fuelPrice);
-            const net = metrics.gross - fuel.fuelCostPkr;
+            const platformTax = metrics.gross * 0.10;
+            const net = metrics.gross - fuel.fuelCostPkr - platformTax;
 
             return (
               <div
                 key={shift.id}
-                className="glass-card"
+                className="glass-card history-shift-card"
+                role="button"
+                tabIndex={0}
+                onClick={() => setSelectedShift(shift)}
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter' || event.key === ' ') {
+                    event.preventDefault();
+                    setSelectedShift(shift);
+                  }
+                }}
                 style={{
                   padding: '14px 16px',
                   display: 'flex',
@@ -137,7 +149,18 @@ export default function ShiftHistory({ settings }) {
                     <strong style={{ fontSize: '0.88rem', color: 'var(--text-main)' }}>{shiftDate}</strong>
                     <span style={{ fontSize: '0.72rem', color: 'var(--text-dim)' }}>({shiftTime})</span>
                   </div>
-                  <Trash2 size={14} style={{ color: 'var(--text-muted)', cursor: 'pointer' }} onClick={() => handleDelete(new Date(shift.startTime).toISOString().slice(0, 10))} />
+                  <button
+                    type="button"
+                    className="history-delete-button"
+                    aria-label={`Delete shift from ${shiftDate}`}
+                    onPointerDown={(event) => event.stopPropagation()}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      handleDelete(new Date(shift.startTime).toISOString().slice(0, 10));
+                    }}
+                  >
+                    <Trash2 size={16} />
+                  </button>
                 </div>
 
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '6px', background: 'rgba(255,255,255,0.03)', padding: '8px 10px', borderRadius: '8px' }}>
@@ -159,6 +182,55 @@ export default function ShiftHistory({ settings }) {
           })
         )}
       </div>
+
+      {selectedShift && (() => {
+        const metrics = getTripMetrics(selectedShift);
+        const gpsDistance = toFiniteNumber(selectedShift.totalGpsDistance ?? selectedShift.distanceKm);
+        const fuel = calculateFuelMetrics(metrics.distance, settings.bikeMileage, settings.fuelPrice);
+        const platformTax = metrics.gross * 0.10;
+        const net = metrics.gross - fuel.fuelCostPkr - platformTax;
+        const totalFuel = calculateFuelMetrics(gpsDistance, settings.bikeMileage, settings.fuelPrice);
+        const date = new Date(selectedShift.startTime).toLocaleDateString([], {
+          weekday: 'long', month: 'long', day: 'numeric', year: 'numeric',
+        });
+        const receiptRows = [
+          { label: 'Total GPS Distance', subtitle: 'Background Location', value: formatKM(gpsDistance), color: 'var(--accent-cyan)' },
+          { label: 'Trips Distance', subtitle: 'Manual Trip Logs', value: formatKM(metrics.distance), color: '#60a5fa' },
+          { label: 'Total Fuel Expenses', subtitle: 'Shift Total (Incl. Idle)', value: formatPKR(totalFuel.fuelCostPkr), color: 'var(--accent-amber)' },
+          { label: 'Trips Fuel Expenses', subtitle: 'Manual Trip Distance', value: formatPKR(fuel.fuelCostPkr), color: '#fb923c' },
+          { label: 'Gross Fare', subtitle: `${metrics.rides} Rides Logged`, value: formatPKR(metrics.gross), color: '#a78bfa' },
+          { label: 'Trips Net Profit', subtitle: 'Tax Deducted', value: formatPKR(net), color: net >= 0 ? 'var(--accent-green)' : 'var(--accent-red)' },
+        ];
+
+        return (
+          <div className="modal-overlay" onClick={() => setSelectedShift(null)}>
+            <div className="modal-card" onClick={(event) => event.stopPropagation()}>
+              <div style={{ textAlign: 'center', paddingBottom: '14px', borderBottom: '1px dashed var(--border-color)' }}>
+                <button aria-label="Close receipt" onClick={() => setSelectedShift(null)} style={{ position: 'absolute', top: '18px', right: '18px', background: 'none', border: 'none', color: 'var(--text-muted)', cursor: 'pointer' }}>
+                  <X size={20} />
+                </button>
+                <Receipt size={30} style={{ color: 'var(--accent-green)', marginBottom: '6px' }} />
+                <h2 style={{ fontFamily: 'var(--font-display)', fontSize: '1.3rem', fontWeight: 800 }}>Daily Receipt</h2>
+                <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>{date}</div>
+              </div>
+
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '7px' }}>
+                {receiptRows.map(({ label, subtitle, value, color }) => (
+                  <div key={label} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px', padding: '9px 10px', background: 'rgba(15, 23, 42, 0.6)', borderRadius: '8px', fontSize: '0.82rem' }}>
+                    <div style={{ minWidth: 0 }}>
+                      <div style={{ color: 'var(--text-muted)' }}>{label}</div>
+                      <div style={{ color: 'var(--text-dim)', fontSize: '0.68rem', marginTop: '2px' }}>{subtitle}</div>
+                    </div>
+                    <strong style={{ color, textAlign: 'right', whiteSpace: 'nowrap' }}>{value}</strong>
+                  </div>
+                ))}
+              </div>
+
+              <button className="btn-primary" onClick={() => setSelectedShift(null)} style={{ marginTop: '2px' }}>Close</button>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 }

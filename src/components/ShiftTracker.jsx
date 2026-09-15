@@ -78,8 +78,9 @@ export default function ShiftTracker({
   // Trips Fuel Expense = (Trips Distance / Bike Mileage) * Fuel Price
   const tripsFuelCost = (loggedTripsDistance / bikeMileage) * fuelPrice;
 
-  // Card 6: Trips Net Profit = Gross Fare - Trips Fuel Expense
-  const tripsNetProfit = grossFare - tripsFuelCost;
+  // Card 6: Trips Net Profit = Gross Fare - Trips Fuel Expense - Platform Tax
+  const platformTax = grossFare * 0.10;
+  const tripsNetProfit = grossFare - tripsFuelCost - platformTax;
 
   const handleQuickLogSubmit = (e) => {
     e.preventDefault();
@@ -240,7 +241,7 @@ export default function ShiftTracker({
           <div className="stat-value" style={{ color: tripsNetProfit >= 0 ? 'var(--accent-green)' : 'var(--accent-red)' }}>
             {formatPKR(tripsNetProfit)}
           </div>
-          <div className="stat-sub" style={{ color: 'var(--text-muted)' }}>Active Miles Only</div>
+          <div className="stat-sub" style={{ color: 'var(--text-muted)' }}>Tax Deducted</div>
         </div>
       </div>
 
