@@ -27,7 +27,6 @@ export const sendGeminiMessage = async ({
   const systemPrompt = `You are "Rider Assistant AI", an expert co-pilot for ride-hailing drivers (inDrive, Yango, Uber, Careem) in Pakistan.
 You fully understand Roman Urdu (e.g., "muje is wat zyada rides kahan se milen gi"), Urdu, and English.
 Always give concise, practical, encouraging, and highly localized advice tailored to Pakistani bike/car drivers.
-When asked about rush spots, suggest real nearby commercial spots, market hubs, or transport stations in Lahore.
 Use the active shift context below to personalize every answer.
 
 ${contextHeader}
@@ -108,18 +107,6 @@ function generateSmartLocalResponse(input, ctx) {
   const net = ctx.netProfit || 0;
   const rides = ctx.ridesCount || 0;
 
-  if (query.includes('kahan') || query.includes('rides') || query.includes('gellani') || query.includes('location') || query.includes('spot') || query.includes('where')) {
-    return `📍 **Gellani Chowk & Nearby Rush Spots Recommendation:**
-
-Gellani Chowk / Ichhra area se sab se zyada rides lene ke liye yeh 3 spots try karein:
-
-1. **Ichhra Ferozepur Road Stop (1.2 KM):** Metro bus stop ke paas commercial shoppers and office goers ki high demand hoti hai.
-2. **Liberty Market & Main Market Gulberg (2.1 KM):** Fast food joints, banks aur shopping plaza drop-offs se continuous ride requests milti hain.
-3. **Kalma Chowk Metro Station (2.5 KM):** Long-distance transit rides to Johar Town & Model Town.
-
-💡 *Tip: Rush Spots tab par tap karke direct Google Maps Navigation start karein!*`;
-  }
-
   if (query.includes('profit') || query.includes('earnings') || query.includes('pesay') || query.includes('kamaye')) {
     if (dist === 0) {
       return `Bhai abhi aap ka shift 0 KM par hai! Pehli ride log karein, main fuel cost (PKR ${ctx.fuelPrice || 275}/L) kat kar aap ka exact Net Profit calculate kar doonga.`;
@@ -139,5 +126,5 @@ Gellani Chowk / Ichhra area se sab se zyada rides lene ke liye yeh 3 spots try k
 
   return `Bhai aap ki active shift (${dist.toFixed(1)} KM, PKR ${gross} gross) active hai! 
 
-Google Gemini API Key set karne ke liye **Settings** tab par enter karein. Gellani Chowk ya kisi bhi location ke rush spots ke liye **Rush Spots** tab par tap karein!`;
+Google Gemini API Key set karne ke liye **Settings** tab par enter karein!`;
 }

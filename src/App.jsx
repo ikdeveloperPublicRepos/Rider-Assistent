@@ -3,7 +3,6 @@ import Header from './components/Header';
 import Navigation from './components/Navigation';
 import ShiftTracker from './components/ShiftTracker';
 import ShiftHistory from './components/ShiftHistory';
-import DemandEngine from './components/DemandEngine';
 import AiAssistant from './components/AiAssistant';
 import Settings from './components/Settings';
 import ShiftSummaryModal from './components/ShiftSummaryModal';
@@ -28,6 +27,7 @@ export default function App() {
   const [activeShift, setActiveShiftState] = useState(getActiveShift());
   const [completedShiftSummary, setCompletedShiftSummary] = useState(null);
   const [simulatedSpeed, setSimulatedSpeed] = useState(0);
+  const [isShiftPaused, setIsShiftPaused] = useState(false);
 
   const [isSimulationMode, setIsSimulationMode] = useState(false);
 
@@ -59,7 +59,16 @@ export default function App() {
     };
 
     setActiveShiftState(newShift);
+    setIsShiftPaused(false);
     saveActiveShift(newShift);
+  };
+
+  const togglePauseShift = () => {
+    setIsShiftPaused((wasPaused) => {
+      const willPause = !wasPaused;
+      if (willPause) stopGpsTracker();
+      return willPause;
+    });
   };
 
   // End Shift Handler
@@ -86,6 +95,7 @@ export default function App() {
     const savedHistory = addCompletedShift(completedShiftSummary);
     if (!savedHistory) return;
     setActiveShiftState(null);
+    setIsShiftPaused(false);
     saveActiveShift(null);
     setCompletedShiftSummary(null);
   };
@@ -141,7 +151,7 @@ export default function App() {
 
   // Battery-Optimized GPS Tracking Loop
   useEffect(() => {
-    if (!activeShift) return;
+    if (!activeShift || isShiftPaused) return;
 
     let accumulatedKmBuffer = 0;
 
@@ -180,7 +190,7 @@ export default function App() {
     return () => {
       if (stopFn) stopFn();
     };
-  }, [activeShift?.id, settings.autoStationaryTrigger, isSimulationMode]);
+  }, [activeShift?.id, settings.autoStationaryTrigger, isSimulationMode, isShiftPaused]);
 
   return (
     <div className="app-wrapper" style={{ width: '100%', minWidth: 0, overflowX: 'hidden', boxSizing: 'border-box' }}>
@@ -201,6 +211,8 @@ export default function App() {
             onStartShift={handleStartShift}
             onEndShift={handleEndShift}
             onLogRide={handleLogRide}
+            isShiftPaused={isShiftPaused}
+            onTogglePause={togglePauseShift}
             settings={settings}
             simulatedSpeed={simulatedSpeed}
             isSimulationMode={isSimulationMode}
@@ -211,8 +223,6 @@ export default function App() {
         {activeTab === 'history' && (
           <ShiftHistory settings={settings} />
         )}
-
-        {activeTab === 'demand' && <DemandEngine />}
 
         {activeTab === 'ai' && (
           <AiAssistant

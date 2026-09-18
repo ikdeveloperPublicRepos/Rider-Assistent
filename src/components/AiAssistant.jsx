@@ -99,7 +99,6 @@ export default function AiAssistant({ activeShift, settings, onNavigateToSetting
   };
 
   const suggestionChips = [
-    '🔥 Where are the best rush spots right now?',
     '💰 Am I making good net profit today?',
     '⛽ How can I save petrol on my bike?',
     '🛡️ Tips to avoid low-paying rides?',

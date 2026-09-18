@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   Play,
   Square,
@@ -12,6 +12,7 @@ import {
   CheckCircle2,
   Gauge,
   Route,
+  Pause,
 } from 'lucide-react';
 import { formatPKR, formatKM, formatDuration } from '../utils/formatters';
 
@@ -24,30 +25,58 @@ export default function ShiftTracker({
   simulatedSpeed,
   isSimulationMode,
   onToggleSimulationMode,
+  isShiftPaused,
+  onTogglePause,
 }) {
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
+  const elapsedSecondsRef = useRef(0);
+  const activeSecondsRef = useRef(0);
+  const runningSinceRef = useRef(null);
   const [showQuickLogModal, setShowQuickLogModal] = useState(false);
   const [quickFare, setQuickFare] = useState('');
   const [quickDistance, setQuickDistance] = useState('');
 
-  // Shift Timer Counter
+  // Reset the active-time clock only when a new shift starts.
   useEffect(() => {
-    let timer = null;
-    if (activeShift) {
-      const startTime = new Date(activeShift.startTime).getTime();
-      setElapsedSeconds(Math.floor((Date.now() - startTime) / 1000));
-
-      timer = setInterval(() => {
-        setElapsedSeconds(Math.floor((Date.now() - startTime) / 1000));
-      }, 1000);
-    } else {
+    if (!activeShift) {
+      activeSecondsRef.current = 0;
+      elapsedSecondsRef.current = 0;
       setElapsedSeconds(0);
+      runningSinceRef.current = null;
+      return;
     }
 
-    return () => {
-      if (timer) clearInterval(timer);
+    activeSecondsRef.current = 0;
+    elapsedSecondsRef.current = 0;
+    setElapsedSeconds(0);
+    runningSinceRef.current = Date.now();
+  }, [activeShift?.id]);
+
+  // Count only time while the shift is actively tracking.
+  useEffect(() => {
+    if (!activeShift || isShiftPaused) {
+      if (activeShift && runningSinceRef.current !== null) {
+        activeSecondsRef.current += Math.floor((Date.now() - runningSinceRef.current) / 1000);
+        runningSinceRef.current = null;
+        elapsedSecondsRef.current = activeSecondsRef.current;
+        setElapsedSeconds(elapsedSecondsRef.current);
+      }
+      return undefined;
+    }
+
+    runningSinceRef.current ??= Date.now();
+    const updateElapsed = () => {
+      elapsedSecondsRef.current = activeSecondsRef.current
+        + Math.floor((Date.now() - runningSinceRef.current) / 1000);
+      setElapsedSeconds(elapsedSecondsRef.current);
     };
-  }, [activeShift]);
+    updateElapsed();
+    const timer = setInterval(updateElapsed, 1000);
+
+    return () => {
+      clearInterval(timer);
+    };
+  }, [activeShift?.id, isShiftPaused]);
 
   // 1. Distance Tracking Separation
   // Card 1: Total GPS Distance (Live background GPS location updates only)
@@ -103,7 +132,7 @@ export default function ShiftTracker({
       <div className="glass-card" style={{ padding: '20px 18px', background: activeShift ? 'linear-gradient(135deg, rgba(16, 185, 129, 0.12), rgba(15, 23, 42, 0.8))' : undefined, borderColor: activeShift ? 'rgba(16, 185, 129, 0.4)' : undefined }}>
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', marginBottom: '14px' }}>
           <div className="card-title">
-            <Radio size={20} className={activeShift ? 'pulse-icon' : ''} style={{ color: activeShift ? 'var(--accent-green)' : 'var(--text-dim)' }} />
+            <Radio size={20} className={activeShift && !isShiftPaused ? 'pulse-icon' : ''} style={{ color: activeShift && !isShiftPaused ? 'var(--accent-green)' : 'var(--text-dim)' }} />
             <span>Home-to-Home Shift Status</span>
           </div>
         </div>
@@ -115,36 +144,49 @@ export default function ShiftTracker({
           <div style={{ fontFamily: 'var(--font-mono)', fontSize: '2.6rem', fontWeight: 800, letterSpacing: '0.05em', color: activeShift ? 'var(--accent-green)' : 'var(--text-main)', lineHeight: 1.1 }}>
             {formatDuration(elapsedSeconds)}
           </div>
+          {activeShift && isShiftPaused && (
+            <div style={{ color: 'var(--accent-amber)', fontSize: '0.78rem', fontWeight: 700, marginTop: '6px' }}>⏸ PAUSED</div>
+          )}
           <div style={{ height: '22px', display: 'flex', alignItems: 'center', justifyContent: 'center', marginTop: '6px' }}>
             {activeShift && (
-              <div style={{ fontSize: '0.78rem', color: 'var(--accent-green)', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                <Gauge size={14} />
-                <span>Speed: {simulatedSpeed} km/h {simulatedSpeed === 0 ? '(Stationary)' : ''}</span>
+              <div style={{ fontSize: '0.78rem', color: isShiftPaused ? 'var(--text-dim)' : 'var(--accent-green)', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                {!isShiftPaused && <Gauge size={14} />}
+                <span>{isShiftPaused ? 'Background tracking suspended' : `Speed: ${simulatedSpeed} km/h ${simulatedSpeed === 0 ? '(Stationary)' : ''}`}</span>
               </div>
             )}
           </div>
         </div>
 
-        <div style={{ height: '48px', display: 'flex', alignItems: 'center' }}>
+        <div style={{ minHeight: '48px', display: 'flex', alignItems: 'center' }}>
           {!activeShift ? (
             <button className="btn-primary" onClick={onStartShift} style={{ padding: '14px', height: '100%' }}>
               <Play size={20} fill="currentColor" />
               <span>START HOME-TO-HOME SHIFT</span>
             </button>
           ) : (
-            <div style={{ display: 'flex', gap: '10px', width: '100%', height: '100%' }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', width: '100%' }}>
               <button 
                 className="btn-secondary" 
-                style={{ flex: 1, justifyContent: 'center', background: 'rgba(16, 185, 129, 0.15)', borderColor: 'rgba(16, 185, 129, 0.3)', padding: '12px' }}
+                style={{ width: '100%', justifyContent: 'center', background: 'rgba(16, 185, 129, 0.15)', borderColor: 'rgba(16, 185, 129, 0.3)', padding: '12px' }}
                 onClick={() => setShowQuickLogModal(true)}
               >
                 <PlusCircle size={18} style={{ color: 'var(--accent-green)' }} />
                 <span>LOG RIDE</span>
               </button>
-              <button className="btn-danger" style={{ flex: 1, padding: '12px' }} onClick={onEndShift}>
-                <Square size={18} fill="currentColor" />
-                <span>END SHIFT</span>
-              </button>
+              <div style={{ display: 'flex', gap: '10px', width: '100%' }}>
+                <button
+                  className="btn-secondary"
+                  style={{ flex: 1, justifyContent: 'center', background: isShiftPaused ? 'rgba(16, 185, 129, 0.15)' : 'rgba(245, 158, 11, 0.15)', borderColor: isShiftPaused ? 'rgba(16, 185, 129, 0.3)' : 'rgba(245, 158, 11, 0.35)', color: isShiftPaused ? 'var(--accent-green)' : 'var(--accent-amber)', padding: '12px' }}
+                  onClick={onTogglePause}
+                >
+                  {isShiftPaused ? <Play size={18} fill="currentColor" /> : <Pause size={18} />}
+                  <span>{isShiftPaused ? 'RESUME' : 'PAUSE'}</span>
+                </button>
+                <button className="btn-danger" style={{ flex: 1, padding: '12px' }} onClick={onEndShift}>
+                  <Square size={18} fill="currentColor" />
+                  <span>END SHIFT</span>
+                </button>
+              </div>
             </div>
           )}
         </div>

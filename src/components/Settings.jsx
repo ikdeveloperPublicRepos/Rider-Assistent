@@ -1,7 +1,6 @@
 import React, { useState } from 'react';
 import { Settings as SettingsIcon, Fuel, Key, Save, Trash2, CheckCircle2, MapPin, LocateFixed } from 'lucide-react';
 import { clearAllData } from '../services/storage';
-import { getCurrentPosition } from '../services/demandEngineService';
 
 const ORIGINS_KEY = 'rider_origins';
 const emptyOrigins = () => Array.from({ length: 5 }, (_, index) => ({ id: `origin-${index}`, name: '', lat: '', lng: '' }));
@@ -14,6 +13,16 @@ const loadOrigins = () => {
     return emptyOrigins();
   }
 };
+
+const getCurrentPosition = () => new Promise((resolve, reject) => {
+  if (!navigator.geolocation) {
+    reject(new Error('Location is not available on this device.'));
+    return;
+  }
+  navigator.geolocation.getCurrentPosition(resolve, () => {
+    reject(new Error('Unable to get your current location. Check location permission and GPS.'));
+  }, { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 });
+});
 
 export default function Settings({ settings, onSaveSettings }) {
   const [bikeMileage, setBikeMileage] = useState(settings.bikeMileage || 45);
@@ -190,7 +199,7 @@ export default function Settings({ settings, onSaveSettings }) {
       </div>
 
       <div className="settings-save-zone">
-            <button type="submit" className="btn-primary settings-save-button">
+            <button type="button" onClick={handleSubmit} className="btn-primary settings-save-button">
               <Save size={18} />
               <span>Save Settings</span>
             </button>
