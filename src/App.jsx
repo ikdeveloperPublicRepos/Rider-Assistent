@@ -3,8 +3,8 @@ import Header from './components/Header';
 import Navigation from './components/Navigation';
 import ShiftTracker from './components/ShiftTracker';
 import ShiftHistory from './components/ShiftHistory';
-import AiAssistant from './components/AiAssistant';
 import Settings from './components/Settings';
+import RideRateGuide from './components/RideRateGuide';
 import ShiftSummaryModal from './components/ShiftSummaryModal';
 import SplashScreen from './components/SplashScreen';
 
@@ -162,8 +162,8 @@ export default function App() {
         if (addedKm > 0) {
           accumulatedKmBuffer += addedKm;
 
-          // Battery Optimization: Throttle React state re-renders to 0.02 KM (20m) chunks
-          if (accumulatedKmBuffer >= 0.02) {
+          // Battery Optimization: Throttle React state re-renders to 0.01 KM (10m) chunks
+          if (accumulatedKmBuffer >= 0.01) {
             const chunkToCommit = accumulatedKmBuffer;
             accumulatedKmBuffer = 0;
 
@@ -182,15 +182,30 @@ export default function App() {
         }
       },
       onStationaryDetected: () => {
-        // GPS service keeps stationary detection available for future UI actions.
+        // Stationary event detection available for UI
       },
       isSimulationMode,
     });
 
     return () => {
+      if (accumulatedKmBuffer > 0) {
+        const remainingChunk = accumulatedKmBuffer;
+        accumulatedKmBuffer = 0;
+        setActiveShiftState((prev) => {
+          if (!prev) return null;
+          const newGpsDist = (prev.totalGpsDistance ?? prev.distanceKm ?? 0) + remainingChunk;
+          const nextShift = {
+            ...prev,
+            totalGpsDistance: newGpsDist,
+            distanceKm: newGpsDist,
+          };
+          saveActiveShift(nextShift);
+          return nextShift;
+        });
+      }
       if (stopFn) stopFn();
     };
-  }, [activeShift?.id, settings.autoStationaryTrigger, isSimulationMode, isShiftPaused]);
+  }, [activeShift?.id, isSimulationMode, isShiftPaused]);
 
   return (
     <div className="app-wrapper" style={{ width: '100%', minWidth: 0, overflowX: 'hidden', boxSizing: 'border-box' }}>
@@ -224,12 +239,8 @@ export default function App() {
           <ShiftHistory settings={settings} />
         )}
 
-        {activeTab === 'ai' && (
-          <AiAssistant
-            activeShift={activeShift}
-            settings={settings}
-            onNavigateToSettings={() => setActiveTab('settings')}
-          />
+        {activeTab === 'rates' && (
+          <RideRateGuide settings={settings} />
         )}
 
         {activeTab === 'settings' && (

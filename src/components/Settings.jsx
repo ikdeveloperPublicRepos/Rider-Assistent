@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Settings as SettingsIcon, Fuel, Key, Save, Trash2, CheckCircle2, MapPin, LocateFixed } from 'lucide-react';
+import { Settings as SettingsIcon, Fuel, Save, Trash2, CheckCircle2, MapPin, LocateFixed } from 'lucide-react';
 import { clearAllData } from '../services/storage';
 
 const ORIGINS_KEY = 'rider_origins';
@@ -27,8 +27,6 @@ const getCurrentPosition = () => new Promise((resolve, reject) => {
 export default function Settings({ settings, onSaveSettings }) {
   const [bikeMileage, setBikeMileage] = useState(settings.bikeMileage || 45);
   const [fuelPrice, setFuelPrice] = useState(settings.fuelPrice || 275);
-  const [geminiApiKey, setGeminiApiKey] = useState(settings.geminiApiKey || '');
-  const [geminiModel, setGeminiModel] = useState(settings.geminiModel || 'gemini-1.5-flash');
   const [autoStationary, setAutoStationary] = useState(settings.autoStationaryTrigger ?? true);
   const [miuiBypass, setMiuiBypass] = useState(settings.miuiOptimizationEnabled ?? true);
   const [savedSuccess, setSavedSuccess] = useState(false);
@@ -60,8 +58,6 @@ export default function Settings({ settings, onSaveSettings }) {
     onSaveSettings({
       bikeMileage: Number(bikeMileage),
       fuelPrice: Number(fuelPrice),
-      geminiApiKey: geminiApiKey.trim(),
-      geminiModel: geminiModel.trim(),
       autoStationaryTrigger: autoStationary,
       miuiOptimizationEnabled: miuiBypass,
     });
@@ -107,37 +103,6 @@ export default function Settings({ settings, onSaveSettings }) {
               placeholder="e.g. 275"
               required
             />
-          </div>
-
-
-          <div className="form-group">
-            <label className="form-label" style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-              <Key size={14} style={{ color: 'var(--accent-purple)' }} />
-              <span>Google Gemini API Key (Optional)</span>
-            </label>
-            <input
-              type="password"
-              className="input-field"
-              value={geminiApiKey}
-              onChange={(e) => setGeminiApiKey(e.target.value)}
-              placeholder="AIzaSy..."
-            />
-            <span style={{ fontSize: '0.7rem', color: 'var(--text-dim)' }}>Get your key from Google AI Studio for live AI responses.</span>
-          </div>
-
-          <div className="form-group">
-            <label className="form-label">Gemini API Model</label>
-            <select
-              className="input-field"
-              value={geminiModel}
-              onChange={(e) => setGeminiModel(e.target.value)}
-            >
-              <option value="gemini-1.5-flash">Gemini 1.5 Flash (Recommended)</option>
-              <option value="gemini-2.5-flash-lite">Gemini 2.5 Flash Lite</option>
-              <option value="gemini-3.1-flash-lite">Gemini 3.1 Flash Lite</option>
-              <option value="gemini-2.0-flash-exp">Gemini 2.0 Flash</option>
-              <option value="gemini-1.5-pro">Gemini 1.5 Pro</option>
-            </select>
           </div>
 
           <div style={{ padding: '12px', background: 'rgba(15, 23, 42, 0.6)', borderRadius: 'var(--radius-md)', border: '1px solid var(--border-color)', display: 'flex', flexDirection: 'column', gap: '10px' }}>

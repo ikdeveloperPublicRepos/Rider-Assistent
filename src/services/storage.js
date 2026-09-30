@@ -5,7 +5,6 @@
  * - Active Shift State & Start/End Timestamps
  * - Shift History Receipts
  * - Logged Rides
- * - Gemini AI Chat History
  */
 
 const STORAGE_KEYS = {
@@ -13,14 +12,11 @@ const STORAGE_KEYS = {
   ACTIVE_SHIFT: 'rider_assistant_active_shift',
   SHIFT_HISTORY: 'rider_assistant_shift_history',
   LOGGED_RIDES: 'rider_assistant_logged_rides',
-  CHAT_LOGS: 'rider_assistant_chat_logs',
 };
 
 const DEFAULT_SETTINGS = {
   bikeMileage: 45, // KM / Liter
   fuelPrice: 275,  // PKR / Liter
-  geminiApiKey: '',
-  geminiModel: 'gemini-1.5-flash',
   autoStationaryTrigger: true,
   miuiOptimizationEnabled: true,
   soundEffects: true,

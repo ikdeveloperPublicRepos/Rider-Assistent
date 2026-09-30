@@ -1,78 +1,70 @@
 /**
- * GPS & Shift Location Service
- * Native foreground tracking with browser and device-only fallbacks.
+ * Native GPS & Background Geolocation Service
+ * Uses single direct hardware GPS watcher via @capacitor-community/background-geolocation
+ * Tracks continuous totalGpsDistance from Start Shift to End Shift with zero drift conflicts.
  */
 
 import { Capacitor, registerPlugin } from '@capacitor/core';
 
 const BackgroundGeolocation = registerPlugin('BackgroundGeolocation');
-const MAX_ACCURACY_METERS = 20;
-const MAX_REASONABLE_SPEED_MPS = 55;
-const MIN_DISTANCE_KM = 0.005;
 
-let watchId = null;
-let nativeWatcherId = null;
-let nativeWatcherPromise = null;
-let trackerGeneration = 0;
-let releasePromise = Promise.resolve();
+const MAX_ACCURACY_METERS = 25;
+const MAX_REASONABLE_SPEED_MPS = 55; // ~200 km/h
+const MIN_STEP_DISTANCE_KM = 0.004; // 4 meters minimum displacement to filter GPS noise
+
+let activeNativeWatcherId = null;
+let activeBrowserWatchId = null;
 let simulationInterval = null;
+let currentWatcherGeneration = 0;
 
-const removeNativeWatcher = async () => {
-  const activeId = nativeWatcherId;
-  const pendingWatcher = nativeWatcherPromise;
-  nativeWatcherId = null;
-  nativeWatcherPromise = null;
+/**
+ * Haversine formula to compute great-circle distance in kilometers
+ */
+export function calculateHaversineDistanceKm(lat1, lon1, lat2, lon2) {
+  const R = 6371; // Earth's radius in KM
+  const dLat = ((lat2 - lat1) * Math.PI) / 180;
+  const dLon = ((lon2 - lon1) * Math.PI) / 180;
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos((lat1 * Math.PI) / 180) *
+      Math.cos((lat2 * Math.PI) / 180) *
+      Math.sin(dLon / 2) ** 2;
+  return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
 
-  if (activeId !== null) {
-    await BackgroundGeolocation.removeWatcher({ id: activeId });
-    return;
-  }
-
-  if (pendingWatcher) {
-    try {
-      const id = await pendingWatcher;
-      if (id !== null && id !== undefined) {
-        await BackgroundGeolocation.removeWatcher({ id });
-      }
-    } catch {
-      // The watcher was never created, so there is nothing to remove.
-    }
-  }
-};
-
-const stopNativeWatcher = () => {
-  releasePromise = releasePromise
-    .catch(() => undefined)
-    .then(removeNativeWatcher);
-  return releasePromise;
-};
-
-const clearBrowserWatcher = () => {
-  if (watchId !== null && 'geolocation' in navigator) {
-    navigator.geolocation.clearWatch(watchId);
-  }
-  watchId = null;
-};
-
-export const startGpsTracker = ({ onLocationUpdate, onStationaryDetected, isSimulationMode = false }) => {
-  const generation = ++trackerGeneration;
+/**
+ * Starts continuous GPS tracking.
+ * Returns a cleanup function.
+ */
+export const startGpsTracker = ({
+  onLocationUpdate,
+  onStationaryDetected,
+  isSimulationMode = false,
+}) => {
+  const generation = ++currentWatcherGeneration;
   let prevCoords = null;
-  let stationarySince = null;
-  let fallbackStarted = false;
-  let nativeFallbackAttempted = false;
-  let cancelled = false;
+  let stationaryStartTime = null;
+  let isCancelled = false;
 
-  const isCurrent = () => !cancelled && generation === trackerGeneration;
+  const isCurrent = () => !isCancelled && generation === currentWatcherGeneration;
 
-  const handleLocation = ({ latitude, longitude, accuracy, speed = null, timestamp = Date.now() }) => {
-    if (!isCurrent()) return;
+  // Process incoming GPS coordinate update
+  const processLocation = (location) => {
+    if (!isCurrent() || !location) return;
 
-    const numericAccuracy = Number(accuracy);
-    if (!Number.isFinite(numericAccuracy) || numericAccuracy > MAX_ACCURACY_METERS) return;
-    if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) return;
+    const lat = Number(location.latitude);
+    const lng = Number(location.longitude);
+    const accuracy = Number(location.accuracy);
 
-    const hasSpeed = speed !== null && speed !== undefined && Number.isFinite(Number(speed));
-    const speedMps = hasSpeed ? Number(speed) : null;
+    // Validate coordinates and GPS accuracy
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
+    if (Number.isFinite(accuracy) && accuracy > MAX_ACCURACY_METERS) return;
+
+    // Validate and format speed
+    const rawSpeed = location.speed;
+    const hasSpeed = rawSpeed !== null && rawSpeed !== undefined && Number.isFinite(Number(rawSpeed));
+    const speedMps = hasSpeed ? Number(rawSpeed) : null;
+
     if (speedMps !== null && (speedMps < 0 || speedMps > MAX_REASONABLE_SPEED_MPS)) return;
 
     const speedKmh = speedMps === null ? 0 : Math.max(0, Math.round(speedMps * 3.6));
@@ -80,170 +72,163 @@ export const startGpsTracker = ({ onLocationUpdate, onStationaryDetected, isSimu
     let addedKm = 0;
 
     if (prevCoords) {
-      const distanceKm = calculateHaversineDistanceKm(
-        prevCoords.latitude,
-        prevCoords.longitude,
-        latitude,
-        longitude
-      );
+      const distance = calculateHaversineDistanceKm(prevCoords.lat, prevCoords.lng, lat, lng);
 
-      // Explicit stationary fixes never add GPS drift. A null speed is common
-      // on browser GPS, so displacement is used only when speed is unavailable.
-      if (distanceKm > MIN_DISTANCE_KM && !isStationary) {
-        addedKm = distanceKm;
+      // Add distance only if valid displacement and not stationary jitter
+      if (distance >= MIN_STEP_DISTANCE_KM && !isStationary) {
+        addedKm = distance;
       }
     }
 
-    prevCoords = { latitude, longitude };
+    prevCoords = { lat, lng };
 
+    // Stationary trigger monitoring
+    const now = Date.now();
     if (isStationary) {
-      stationarySince ??= timestamp;
-      if (timestamp - stationarySince >= 180000 && onStationaryDetected) {
+      stationaryStartTime ??= now;
+      if (now - stationaryStartTime >= 180000 && onStationaryDetected) {
         onStationaryDetected();
-        stationarySince = timestamp;
+        stationaryStartTime = now;
       }
     } else {
-      stationarySince = null;
+      stationaryStartTime = null;
     }
 
-    onLocationUpdate({ latitude, longitude, addedKm, speedKmh, isStationary });
-  };
-
-  const startBrowserFallback = () => {
-    if (fallbackStarted || !isCurrent()) return;
-    fallbackStarted = true;
-    if (!('geolocation' in navigator)) {
-      console.warn('Browser does not support Geolocation API');
-      return;
-    }
-
-    watchId = navigator.geolocation.watchPosition(
-      (position) => handleLocation({
-        latitude: position.coords.latitude,
-        longitude: position.coords.longitude,
-        accuracy: position.coords.accuracy,
-        speed: position.coords.speed,
-        timestamp: position.timestamp,
-      }),
-      (error) => console.warn('GPS location permission or hardware warning:', error.message),
-      { enableHighAccuracy: true, timeout: 15000, maximumAge: 1000 }
-    );
-  };
-
-  const startNativeWatcher = async (options) => {
-    if (!isCurrent()) return;
-
-    const watcherPromise = BackgroundGeolocation.addWatcher(options, (location, error) => {
-      if (error) {
-        console.warn('Native GPS watcher error:', error.message || error);
-        if (nativeFallbackAttempted) startBrowserFallback();
-        else startFallbackWatcher();
-        return;
-      }
-      if (location) handleLocation(location);
+    onLocationUpdate({
+      latitude: lat,
+      longitude: lng,
+      addedKm,
+      speedKmh,
+      isStationary,
     });
-    nativeWatcherPromise = watcherPromise;
-
-    try {
-      const id = await watcherPromise;
-      if (!isCurrent()) {
-        await BackgroundGeolocation.removeWatcher({ id });
-        return;
-      }
-      nativeWatcherId = id;
-    } catch (error) {
-      console.warn('Native GPS watcher start failed:', error);
-      if (nativeFallbackAttempted) startBrowserFallback();
-      else startFallbackWatcher();
-    }
   };
 
-  const startFallbackWatcher = async () => {
-    if (fallbackStarted || !isCurrent()) return;
-    fallbackStarted = true;
-    await stopNativeWatcher();
-    if (!isCurrent()) return;
+  // 1. Simulation Mode (for testing without GPS hardware)
+  if (isSimulationMode) {
+    let simLat = 31.5204;
+    let simLng = 74.3587;
+    let simStationarySec = 0;
 
-    if (Capacitor.isNativePlatform()) {
-      nativeFallbackAttempted = true;
-      fallbackStarted = false;
-      await startNativeWatcher({
-        backgroundMessage: 'Tracking ride distance for Rider Assistant.',
-        backgroundTitle: 'Shift Tracker Active',
-        requestPermissions: true,
-        stale: false,
-        distanceFilter: 0,
-      });
-      return;
-    }
-    startBrowserFallback();
-  };
-
-  const initialize = async () => {
-    await stopNativeWatcher();
-    if (!isCurrent()) return;
-
-    if (isSimulationMode) {
-      let lastLat = 31.5204;
-      let lastLng = 74.3587;
-      let stationaryTimerSec = 0;
-      simulationInterval = setInterval(() => {
-        if (!isCurrent()) return;
-        if (Math.random() > 0.2) {
-          lastLat += (Math.random() - 0.5) * 0.001;
-          lastLng += (Math.random() - 0.5) * 0.001;
-          stationaryTimerSec = 0;
-          onLocationUpdate({ latitude: lastLat, longitude: lastLng, addedKm: 0.04 + Math.random() * 0.04, speedKmh: Math.floor(25 + Math.random() * 20), isStationary: false });
-        } else {
-          stationaryTimerSec += 5;
-          onLocationUpdate({ latitude: lastLat, longitude: lastLng, addedKm: 0, speedKmh: 0, isStationary: true });
-          if (stationaryTimerSec >= 15 && onStationaryDetected) {
-            onStationaryDetected();
-            stationaryTimerSec = 0;
-          }
+    simulationInterval = setInterval(() => {
+      if (!isCurrent()) return;
+      if (Math.random() > 0.2) {
+        simLat += (Math.random() - 0.5) * 0.001;
+        simLng += (Math.random() - 0.5) * 0.001;
+        simStationarySec = 0;
+        onLocationUpdate({
+          latitude: simLat,
+          longitude: simLng,
+          addedKm: 0.04 + Math.random() * 0.03,
+          speedKmh: Math.floor(25 + Math.random() * 20),
+          isStationary: false,
+        });
+      } else {
+        simStationarySec += 3;
+        onLocationUpdate({
+          latitude: simLat,
+          longitude: simLng,
+          addedKm: 0,
+          speedKmh: 0,
+          isStationary: true,
+        });
+        if (simStationarySec >= 15 && onStationaryDetected) {
+          onStationaryDetected();
+          simStationarySec = 0;
         }
-      }, 3000);
-      return;
-    }
+      }
+    }, 3000);
 
-    if (Capacitor.isNativePlatform()) {
-      await startNativeWatcher({
-        backgroundMessage: 'Tracking ride distance for Rider Assistant.',
-        backgroundTitle: 'Shift Tracker Active',
+    return () => {
+      isCancelled = true;
+      if (simulationInterval) {
+        clearInterval(simulationInterval);
+        simulationInterval = null;
+      }
+    };
+  }
+
+  // 2. Native Android / iOS Hardware GPS Watcher
+  if (Capacitor.isNativePlatform()) {
+    BackgroundGeolocation.addWatcher(
+      {
+        backgroundMessage: 'Tracking active shift distance for Rider Assistant.',
+        backgroundTitle: 'Rider Assistant — Shift Active',
         requestPermissions: true,
         stale: false,
-        distanceFilter: 10,
-      });
-    } else {
-      startBrowserFallback();
+        distanceFilter: 5, // Receive updates every 5 meters moved
+      },
+      (location, error) => {
+        if (error) {
+          console.warn('Native GPS Watcher error:', error.message || error);
+          return;
+        }
+        if (location) {
+          processLocation(location);
+        }
+      }
+    ).then((id) => {
+      if (!isCurrent()) {
+        BackgroundGeolocation.removeWatcher({ id });
+      } else {
+        activeNativeWatcherId = id;
+      }
+    }).catch((err) => {
+      console.error('Failed to register native GPS watcher:', err);
+    });
+  } else {
+    // 3. Web Browser Fallback (Desktop / Dev)
+    if ('geolocation' in navigator) {
+      activeBrowserWatchId = navigator.geolocation.watchPosition(
+        (position) => {
+          processLocation({
+            latitude: position.coords.latitude,
+            longitude: position.coords.longitude,
+            accuracy: position.coords.accuracy,
+            speed: position.coords.speed,
+            timestamp: position.timestamp,
+          });
+        },
+        (err) => {
+          console.warn('Browser GPS warning:', err.message);
+        },
+        {
+          enableHighAccuracy: true,
+          timeout: 15000,
+          maximumAge: 1000,
+        }
+      );
     }
-  };
-
-  initialize();
+  }
 
   return () => {
-    cancelled = true;
-    if (generation === trackerGeneration) trackerGeneration += 1;
-    if (simulationInterval) clearInterval(simulationInterval);
-    simulationInterval = null;
-    clearBrowserWatcher();
-    stopNativeWatcher();
+    isCancelled = true;
+    stopGpsTracker();
   };
 };
 
+/**
+ * Completely stops any active GPS watchers and clears background listeners.
+ */
 export const stopGpsTracker = async () => {
-  trackerGeneration += 1;
-  if (simulationInterval) clearInterval(simulationInterval);
-  simulationInterval = null;
-  clearBrowserWatcher();
-  await stopNativeWatcher();
-};
+  currentWatcherGeneration += 1;
 
-function calculateHaversineDistanceKm(lat1, lon1, lat2, lon2) {
-  const R = 6371;
-  const dLat = ((lat2 - lat1) * Math.PI) / 180;
-  const dLon = ((lon2 - lon1) * Math.PI) / 180;
-  const a = Math.sin(dLat / 2) ** 2
-    + Math.cos((lat1 * Math.PI) / 180) * Math.cos((lat2 * Math.PI) / 180) * Math.sin(dLon / 2) ** 2;
-  return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-}
+  if (simulationInterval) {
+    clearInterval(simulationInterval);
+    simulationInterval = null;
+  }
+
+  if (activeBrowserWatchId !== null && 'geolocation' in navigator) {
+    navigator.geolocation.clearWatch(activeBrowserWatchId);
+    activeBrowserWatchId = null;
+  }
+
+  if (activeNativeWatcherId !== null) {
+    const id = activeNativeWatcherId;
+    activeNativeWatcherId = null;
+    try {
+      await BackgroundGeolocation.removeWatcher({ id });
+    } catch (e) {
+      console.warn('Error removing native watcher:', e);
+    }
+  }
+};

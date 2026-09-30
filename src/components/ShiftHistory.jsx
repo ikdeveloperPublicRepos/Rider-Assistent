@@ -34,14 +34,14 @@ export default function ShiftHistory({ settings }) {
     setHistory(updated);
   };
 
-  // Calculate 30-Day / Lifetime Totals (Trip-centric) - only last 7 days
+  // Calculate 30-Day Aggregated Totals & Receipts (Full Month Cycle)
   const now = new Date();
-  const sevenDaysAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
+  const thirtyDaysAgo = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
   const recentShifts = history.filter((shift) => {
     const shiftDate = new Date(shift.startTime);
     const metrics = getTripMetrics(shift);
     const gpsDistance = toFiniteNumber(shift.totalGpsDistance ?? shift.distanceKm);
-    return shiftDate >= sevenDaysAgo && (gpsDistance > 0 || metrics.distance > 0 || metrics.gross > 0 || metrics.rides > 0);
+    return shiftDate >= thirtyDaysAgo && (gpsDistance > 0 || metrics.distance > 0 || metrics.gross > 0 || metrics.rides > 0);
   });
 
   const totalShifts = recentShifts.length;
